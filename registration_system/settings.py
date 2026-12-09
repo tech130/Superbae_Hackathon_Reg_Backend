@@ -31,7 +31,11 @@ SECRET_KEY = os.getenv(
     'django-insecure-change-me-in-production-superbae-hackathon-2026',
 )
 DEBUG = get_bool_env('DEBUG', True)
-ALLOWED_HOSTS = get_list_env('ALLOWED_HOSTS', 'localhost,127.0.0.1')
+# ALLOWED_HOSTS = get_list_env('ALLOWED_HOSTS', 'localhost,127.0.0.1')
+ALLOWED_HOSTS = get_list_env(
+    'ALLOWED_HOSTS',
+    'localhost,127.0.0.1,superbae-hackathon-registration-form.onrender.com'
+)
 
 # Application definition
 INSTALLED_APPS = [
