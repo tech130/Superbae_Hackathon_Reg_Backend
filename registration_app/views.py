@@ -94,11 +94,19 @@ def _build_payment_session_payload(registration: ParticipantRegistration) -> dic
         'payment_initiated': True,
     }
     if not is_dynamic:
-        payload['configuration_message'] = (
-            'Using configured SuperBae static Razorpay Payment Page. Configure SuperBae '
-            'RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend .env to generate unique '
-            'per-registration Payment Links with reference_id tracking.'
-        )
+        if rzp.force_static_link:
+            payload['configuration_message'] = (
+                'Using the configured SuperBae static Razorpay Payment Page because '
+                'RAZORPAY_FORCE_STATIC_LINK is on. Static pages carry no per-payment '
+                'reference_id, so payments must be reconciled manually. Turn the flag off '
+                'to restore unique per-registration Payment Links.'
+            )
+        else:
+            payload['configuration_message'] = (
+                'Using configured SuperBae static Razorpay Payment Page. Configure SuperBae '
+                'RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend .env to generate unique '
+                'per-registration Payment Links with reference_id tracking.'
+            )
     return payload
 
 

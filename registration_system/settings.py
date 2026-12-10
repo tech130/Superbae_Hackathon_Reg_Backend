@@ -174,6 +174,10 @@ RAZORPAY_PAYMENT_LINK = os.getenv(
     'https://rzp.io/rzp/SzGP41B',
 ).strip()
 RAZORPAY_WEBHOOK_SECRET = os.getenv('RAZORPAY_WEBHOOK_SECRET', '').strip()
+# When true, always hand out RAZORPAY_PAYMENT_LINK instead of creating a per-registration
+# Razorpay Payment Link. Static pages carry no per-payment reference_id, so webhooks cannot
+# be matched to a registration automatically and payments must be confirmed by hand.
+RAZORPAY_FORCE_STATIC_LINK = get_bool_env('RAZORPAY_FORCE_STATIC_LINK', False)
 
 # Google Drive API Configuration
 GOOGLE_DRIVE_OWNER_EMAIL = os.getenv('GOOGLE_DRIVE_OWNER_EMAIL', 'charulatha@billiontags.co').strip()

@@ -44,10 +44,23 @@ class RazorpayService:
         self.key_secret = getattr(settings, 'RAZORPAY_KEY_SECRET', '').strip()
         self.webhook_secret = getattr(settings, 'RAZORPAY_WEBHOOK_SECRET', '').strip()
         self.static_payment_link = getattr(settings, 'RAZORPAY_PAYMENT_LINK', '').strip()
+        self.force_static_link = bool(getattr(settings, 'RAZORPAY_FORCE_STATIC_LINK', False))
 
     @property
     def is_api_configured(self) -> bool:
         return bool(self.key_id and self.key_secret)
+
+    @property
+    def uses_dynamic_links(self) -> bool:
+        """
+        True when a fresh per-registration Payment Link is created for each participant.
+
+        `RAZORPAY_FORCE_STATIC_LINK` turns this off even with API credentials present, so
+        every participant is sent to the one configured `RAZORPAY_PAYMENT_LINK` page. That
+        page carries no per-payment `reference_id`, so webhooks can no longer be matched to
+        a registration automatically.
+        """
+        return self.is_api_configured and not self.force_static_link
 
     def get_client(self) -> razorpay.Client:
         if not self.is_api_configured:
@@ -71,7 +84,7 @@ class RazorpayService:
         amount_inr = Decimal(settings.HACKATHON_FEE_INR)
         tracking_ref = registration.registration_id or registration.checkout_reference
 
-        if self.is_api_configured:
+        if self.uses_dynamic_links:
             existing_dynamic = (
                 registration.payments.filter(
                     payment_status=PaymentTransaction.STATUS_PENDING,

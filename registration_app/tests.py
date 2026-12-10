@@ -159,6 +159,30 @@ class SuperBaeHackathonTests(APITestCase):
         self.assertEqual(resp.data['payment']['payment_amount'], 99)
         self.assertEqual(resp.data['payment']['tracking_mode'], 'STATIC_PAYMENT_LINK')
 
+    @override_settings(RAZORPAY_FORCE_STATIC_LINK=True)
+    def test_force_static_link_overrides_configured_api_credentials(self):
+        """With the flag on, the static page is served even though API keys are present."""
+        resp = self.client.post(
+            '/api/registrations/',
+            data={
+                'full_name': 'Nikhil Rao',
+                'category': 'Graphic Design',
+                'role': 'Designer',
+                'email': 'nikhil.static@example.com',
+                'phone': '9876543218',
+                'idempotency_key': str(uuid.uuid4()),
+                'file': self._sample_file(),
+            },
+            format='multipart',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        payment = resp.data['payment']
+        self.assertEqual(payment['payment_url'], 'https://rzp.io/rzp/SzGP41B')
+        self.assertEqual(payment['tracking_mode'], 'STATIC_PAYMENT_LINK')
+        self.assertIn('RAZORPAY_FORCE_STATIC_LINK', payment['configuration_message'])
+        # API credentials are still reported as configured; only link creation is bypassed.
+        self.assertTrue(payment['razorpay_configured'])
+
     def test_missing_required_fields_and_invalid_inputs_rejected(self):
         missing = self.client.post('/api/registrations/', data={'full_name': 'Priya'}, format='multipart')
         self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
