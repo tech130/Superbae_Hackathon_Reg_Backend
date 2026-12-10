@@ -90,7 +90,12 @@ DEFAULT_SQLITE_URL = f"sqlite:///{(BASE_DIR / 'db.sqlite3').as_posix()}"
 DATABASES = {
     'default': dj_database_url.config(
         default=os.getenv('DATABASE_URL', DEFAULT_SQLITE_URL),
+        # Persistent connections, but verified before reuse. Managed Postgres closes idle
+        # connections from its own side, and without the health check Django hands a dead one
+        # to the next request: the first hit after a quiet spell fails with "server closed the
+        # connection unexpectedly" even though nothing is wrong.
         conn_max_age=600,
+        conn_health_checks=True,
     )
 }
 
