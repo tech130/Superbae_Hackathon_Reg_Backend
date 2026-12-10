@@ -171,7 +171,7 @@ RAZORPAY_KEY_ID = os.getenv('RAZORPAY_KEY_ID', '').strip()
 RAZORPAY_KEY_SECRET = os.getenv('RAZORPAY_KEY_SECRET', '').strip()
 RAZORPAY_PAYMENT_LINK = os.getenv(
     'RAZORPAY_PAYMENT_LINK',
-    'https://rzp.io/rzp/SzGP41B',
+    'https://rzp.io/rzp/R2TCWsxu',
 ).strip()
 RAZORPAY_WEBHOOK_SECRET = os.getenv('RAZORPAY_WEBHOOK_SECRET', '').strip()
 # When true, always hand out RAZORPAY_PAYMENT_LINK instead of creating a per-registration
@@ -234,6 +234,11 @@ EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
 EMAIL_USE_TLS = get_bool_env('EMAIL_USE_TLS', True)
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+# Render blocks outbound SMTP ports on free web services, so smtp.EmailBackend times out
+# there however correct the Gmail credentials are. Set
+#   EMAIL_BACKEND=registration_app.email_backends.BrevoAPIBackend
+# together with BREVO_API_KEY to send over HTTPS (port 443) instead.
+BREVO_API_KEY = os.getenv('BREVO_API_KEY', '').strip()
 DEFAULT_FROM_EMAIL = os.getenv(
     'DEFAULT_FROM_EMAIL',
     'SuperBae Creative Hackathon <noreply@superbae.in>',
