@@ -151,20 +151,38 @@ class ParticipantRegistration(models.Model):
 
     @property
     def drive_folder_name(self) -> str:
+        """Naming convention: ParticipantName_Email_Category
+
+        Example: Priya_priya@example.com_UI UX Design
+
+        The email is in the name because participants share first names and the folder list is
+        the only thing a judge sees when browsing Drive; the email is what tells two Priyas
+        apart, and it is also how a folder is matched back to a registration by hand.
         """
-        Matches required naming convention: ParticipantName_Category
-        Example: Priya_UI UX Design
-        """
-        clean_name = ' '.join(self.full_name.strip().split())
-        # Remove characters problematic in folder names while preserving readability
-        for ch in ['/', '\\', ':', '*', '?', '"', '<', '>', '|']:
-            clean_name = clean_name.replace(ch, '')
-        clean_category = self.category.replace('/', ' ')
-        return f'{clean_name}_{clean_category}'
+        def clean(value: str) -> str:
+            value = value or ''
+            # A slash becomes a space, not nothing: 'UI/UX Design' must stay 'UI UX Design'
+            # rather than collapsing into 'UIUX Design'.
+            value = value.replace('/', ' ').replace('\\', ' ')
+            # The rest Drive and Windows both dislike in a name, and none carries meaning here.
+            for ch in [':', '*', '?', '"', '<', '>', '|']:
+                value = value.replace(ch, '')
+            return ' '.join(value.split())
+
+        parts = [clean(self.full_name), clean(self.email), clean(self.category)]
+        return '_'.join(part for part in parts if part)
 
     @property
     def latest_payment(self):
         return self.payments.order_by('-created_at').first()
+
+    def has_captured_payment(self) -> bool:
+        """True once Razorpay money has actually been captured for this registration.
+
+        Used to decide whether an upload may go through to Drive: the work of people who have not
+        paid stays staged on our side instead.
+        """
+        return self.payments.filter(payment_status=PaymentTransaction.STATUS_CAPTURED).exists()
 
 
 class PaymentTransaction(models.Model):

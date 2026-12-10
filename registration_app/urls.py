@@ -9,6 +9,7 @@ from registration_app.views import (
     AdminRegistrationListView,
     AdminResendEmailView,
     AdminRetryDriveUploadView,
+    AdminSignupView,
     PaymentFailedReportView,
     PaymentVerifyView,
     PublicConfigView,
@@ -17,6 +18,7 @@ from registration_app.views import (
     RegistrationInitiatePaymentView,
     RegistrationStatusView,
     RegistrationSubmissionUploadView,
+    SubmissionDownloadView,
 )
 
 urlpatterns = [
@@ -38,11 +40,17 @@ urlpatterns = [
         RegistrationStatusView.as_view(),
         name='registration-status',
     ),
+    path(
+        'submissions/<int:submission_id>/download/',
+        SubmissionDownloadView.as_view(),
+        name='submission-download',
+    ),
     # Payment Verification & Webhook APIs
     path('payments/verify/', PaymentVerifyView.as_view(), name='payment-verify'),
     path('payments/mark-failed/', PaymentFailedReportView.as_view(), name='payment-mark-failed'),
     path('payments/webhook/', RazorpayWebhookView.as_view(), name='razorpay-webhook'),
     # Admin APIs
+    path('admin/signup/', AdminSignupView.as_view(), name='admin-signup'),
     path('admin/login/', AdminLoginView.as_view(), name='admin-login'),
     path('admin/logout/', AdminLogoutView.as_view(), name='admin-logout'),
     path('admin/me/', AdminMeView.as_view(), name='admin-me'),

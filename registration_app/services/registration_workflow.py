@@ -44,13 +44,28 @@ class RegistrationWorkflowService:
             UploadedSubmission.objects.filter(registration=registration).order_by('created_at')
         )
         if not submissions:
-            registration.registration_status = ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING
+            # Nothing was attached at registration, which is the normal path now: the participant
+            # uploads to the shared Drive folder linked from the confirmation email. Waiting for a
+            # file here would strand a paid registration at PAYMENT_VERIFIED_UPLOAD_PENDING and the
+            # confirmation email - the one carrying the upload link - would never be sent.
+            if settings.REQUIRE_SUBMISSION_FILE:
+                registration.registration_status = ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING
+                registration.save(update_fields=['registration_status', 'updated_at'])
+                return {
+                    'confirmed': False,
+                    'drive_uploaded': False,
+                    'email_sent': False,
+                    'error': 'No submission file associated with this registration.',
+                }
+            registration.assign_official_registration_id()
+            registration.registration_status = ParticipantRegistration.STATUS_CONFIRMED
             registration.save(update_fields=['registration_status', 'updated_at'])
+            email_sent = EmailService.send_registration_confirmation(registration)
             return {
-                'confirmed': False,
+                'confirmed': True,
                 'drive_uploaded': False,
-                'email_sent': False,
-                'error': 'No submission file associated with this registration.',
+                'email_sent': email_sent,
+                'error': '' if email_sent else 'Confirmation email could not be sent.',
             }
 
         drive_service = GoogleDriveService()

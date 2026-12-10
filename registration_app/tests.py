@@ -804,8 +804,10 @@ class SuperBaeHackathonTests(APITestCase):
         self.assertEqual(
             uploaded_names,
             [
-                ('Priya Sharma_UI UX Design', 'wireframe.zip'),
-                ('Priya Sharma_UI UX Design', 'case_study.zip'),
+                # Folder naming is Name_Email_Category: participants share first names, so the
+                # email is what tells two of them apart when browsing Drive.
+                ('Priya Sharma_priya.multi@example.com_UI UX Design', 'wireframe.zip'),
+                ('Priya Sharma_priya.multi@example.com_UI UX Design', 'case_study.zip'),
             ],
         )
 

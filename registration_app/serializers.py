@@ -4,6 +4,8 @@ import re
 from urllib.parse import urlparse
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
 from django.core.validators import URLValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
@@ -13,6 +15,8 @@ from registration_app.models import (
     PaymentTransaction,
     UploadedSubmission,
 )
+
+User = get_user_model()
 
 PHONE_REGEX = re.compile(r'^\+?[1-9]\d{7,14}$')
 
@@ -190,10 +194,19 @@ class PaymentFailedReportSerializer(serializers.Serializer):
 
 
 class AdminUploadedSubmissionSerializer(serializers.ModelSerializer):
+    download_url = serializers.SerializerMethodField()
+
+    def get_download_url(self, obj) -> str:
+        """A link that downloads the entry even when it never reached Drive."""
+        from registration_app import downloads
+
+        return downloads.absolute_url_for(obj) if obj.staged_file else ''
+
     class Meta:
         model = UploadedSubmission
         fields = [
             'id',
+            'download_url',
             'original_file_name',
             'file_type',
             'file_extension',
@@ -298,3 +311,70 @@ class AdminRegistrationSerializer(serializers.ModelSerializer):
 class AdminLoginSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=150)
     password = serializers.CharField(write_only=True)
+
+
+class AdminSignupSerializer(serializers.Serializer):
+    """Creates a new full-access administrator.
+
+    An administrator can read every participant's name, email, phone and payment identifiers, so the
+    signup code is what stops anyone who finds the URL from granting themselves that. Django's own
+    password validators are applied, which is what rejects "12345678" and the like.
+    """
+
+    username = serializers.CharField(max_length=150)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    password = serializers.CharField(write_only=True)
+    confirm_password = serializers.CharField(write_only=True)
+    signup_code = serializers.CharField(write_only=True, required=False, allow_blank=True)
+
+    def validate_username(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError('Please choose a username.')
+        if User.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError('That username is already taken.')
+        return value
+
+    def validate_email(self, value):
+        value = (value or '').strip()
+        if value and User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError('An account with that email already exists.')
+        return value
+
+    def validate_signup_code(self, value):
+        expected = getattr(settings, 'ADMIN_SIGNUP_CODE', '').strip()
+        if not expected:
+            raise serializers.ValidationError(
+                'Admin signup is switched off. Set ADMIN_SIGNUP_CODE in the backend environment '
+                'to allow new administrators to be created.'
+            )
+        if (value or '').strip() != expected:
+            raise serializers.ValidationError('That signup code is not correct.')
+        return value
+
+    def validate(self, attrs):
+        # Enforced here rather than on the field so the code is checked even when it is missing
+        # from the request entirely. Re-raised against the field so the form can highlight it.
+        try:
+            self.validate_signup_code(attrs.get('signup_code', ''))
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({'signup_code': exc.detail})
+
+        if attrs['password'] != attrs['confirm_password']:
+            raise serializers.ValidationError(
+                {'confirm_password': ['The two passwords do not match.']}
+            )
+        try:
+            validate_password(attrs['password'])
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({'password': list(exc.messages)})
+        return attrs
+
+    def create(self, validated_data):
+        return User.objects.create_user(
+            username=validated_data['username'],
+            email=validated_data.get('email', ''),
+            password=validated_data['password'],
+            is_staff=True,
+            is_superuser=True,
+        )

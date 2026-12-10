@@ -9,7 +9,7 @@ from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.db import transaction
 from django.db.models import Count, OuterRef, Q, Subquery, Sum
-from django.http import HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
@@ -28,9 +28,11 @@ from registration_app.models import (
     UploadedSubmission,
     WebhookEventLog,
 )
+from registration_app import downloads
 from registration_app.permissions import IsStaffAdmin
 from registration_app.serializers import (
     AdminLoginSerializer,
+    AdminSignupSerializer,
     AdminRegistrationSerializer,
     PaymentFailedReportSerializer,
     PaymentVerifySerializer,
@@ -39,6 +41,10 @@ from registration_app.serializers import (
     validate_uploaded_creative_file,
 )
 from registration_app.services.email_service import EmailService
+from registration_app.services.google_drive_service import (
+    GoogleDriveIntegrationError,
+    GoogleDriveService,
+)
 from registration_app.services.razorpay_service import (
     RazorpayConfigurationError,
     RazorpayService,
@@ -158,7 +164,10 @@ class RegistrationCreateView(APIView):
             )
 
         uploaded_files = request.FILES.getlist('files') or request.FILES.getlist('file')
-        if not uploaded_files:
+        # A file at registration time is optional now: participants upload their work to the shared
+        # Drive folder linked from the confirmation email, after the payment clears. Setting
+        # REQUIRE_SUBMISSION_FILE=1 restores the old behaviour.
+        if not uploaded_files and settings.REQUIRE_SUBMISSION_FILE:
             return Response(
                 {'file': ['Please upload your creative work file before submitting.']},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -231,9 +240,17 @@ class RegistrationSubmissionUploadView(APIView):
         if not registration:
             return Response({'detail': 'Registration not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        if registration.registration_status == ParticipantRegistration.STATUS_CONFIRMED:
+        # Paid participants upload their work after payment, from the link in the confirmation
+        # email, so a CONFIRMED registration is exactly the normal case here and must be allowed.
+        # What is refused instead is piling on more files than the entry limit, which is the abuse
+        # this endpoint is actually open to: it is unauthenticated by design, because a participant
+        # arriving from their email has no account to sign in to.
+        already = registration.submissions.count()
+        limit = getattr(settings, 'MAX_SUBMISSIONS_PER_REGISTRATION', 10)
+        if already >= limit:
             return Response(
-                {'detail': 'Confirmed registrations cannot modify submitted files.'},
+                {'file': [f'This registration already has {already} file(s), the maximum allowed. '
+                          f'Contact us if you need to replace your entry.']},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -260,9 +277,30 @@ class RegistrationSubmissionUploadView(APIView):
                 )
                 created.append(sub)
 
+        # Once payment is verified, push straight to Drive so the participant gets a definite
+        # "received" rather than a file sitting on the web server. If Drive is unreachable the file
+        # is still safely staged and the admin's retry action picks it up, so the upload is not lost
+        # and the participant is not asked to do it again.
+        drive_uploaded = False
+        drive_error = ''
+        if registration.has_captured_payment():
+            drive_service = GoogleDriveService()
+            for sub in created:
+                try:
+                    drive_service.upload_submission_file(registration, sub)
+                    drive_uploaded = True
+                except GoogleDriveIntegrationError as exc:
+                    drive_error = str(exc)
+                    logger.warning('Drive upload failed for %s: %s', registration.pk, exc)
+
+        registration.refresh_from_db()
         return Response(
             {
-                'message': f'{len(created)} submission file(s) staged.',
+                'message': f'{len(created)} file(s) received.',
+                'drive_uploaded': drive_uploaded,
+                'drive_folder_url': registration.google_drive_folder_url or '',
+                'warning': ('Your file reached us safely, but syncing to our archive is delayed. '
+                            'No action is needed from you.') if drive_error else '',
                 'registration': PublicRegistrationStatusSerializer(registration).data,
             },
             status=status.HTTP_201_CREATED,
@@ -671,6 +709,83 @@ def _apply_admin_registration_filters(queryset, params):
         )
 
     return queryset
+
+
+class SubmissionDownloadView(APIView):
+    """Download one uploaded entry, through a signed link.
+
+    Unauthenticated on purpose: the link is meant to be clicked from a spreadsheet cell or an admin
+    email, neither of which carries a session. The HMAC in the query string is what authorises it,
+    so a wrong or edited token gets a 404 - the same answer as a file that does not exist, which
+    avoids confirming which submission ids are real.
+    """
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, submission_id: int):
+        token = request.query_params.get('t', '')
+        if not downloads.token_is_valid(submission_id, token):
+            raise Http404
+
+        submission = UploadedSubmission.objects.filter(pk=submission_id).first()
+        if submission is None or not submission.staged_file:
+            raise Http404
+        try:
+            handle = submission.staged_file.open('rb')
+        except (FileNotFoundError, OSError):
+            # The file is recorded but gone from disk - on Render that happens to anything not yet
+            # pushed to Drive, because the filesystem is wiped on every deploy.
+            raise Http404
+
+        response = FileResponse(handle, as_attachment=True,
+                                filename=submission.original_file_name)
+        response['Content-Type'] = submission.file_type or 'application/octet-stream'
+        return response
+
+
+class AdminSignupView(APIView):
+    """Create a new full-access administrator.
+
+    Open to unauthenticated callers by necessity - the first administrator has nobody to sign in as -
+    so the signup code in ADMIN_SIGNUP_CODE is what actually guards it. With no code configured the
+    endpoint refuses everything, which is the safe default for a deployment that never meant to
+    offer signup at all.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_scope = 'admin_signup'
+
+    def get_throttles(self):
+        # Only the POST is rate limited. The GET below runs on every page load, so counting it
+        # would let simply opening the signup page exhaust the budget without a single attempt.
+        if self.request.method == 'GET':
+            return []
+        return super().get_throttles()
+
+    def get(self, request):
+        """Lets the signup page tell the visitor whether signup is open before they fill it in."""
+        return Response({'enabled': bool(getattr(settings, 'ADMIN_SIGNUP_CODE', '').strip())})
+
+    def post(self, request):
+        serializer = AdminSignupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        logger.info('New administrator created: %s', user.username)
+
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response(
+            {
+                'token': token.key,
+                'user': {
+                    'id': user.id,
+                    'username': user.username,
+                    'email': user.email,
+                    'is_staff': user.is_staff,
+                    'is_superuser': user.is_superuser,
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class AdminLoginView(APIView):

@@ -5,6 +5,7 @@ Configured via environment variables loaded from .env for SuperBae Creative Hack
 """
 
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 import dj_database_url
@@ -127,6 +128,9 @@ CSRF_TRUSTED_ORIGINS = get_list_env(
     'http://localhost:5173,http://127.0.0.1:5173',
 )
 FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173').rstrip('/')
+# This server's own public address. Used to build absolute download links for uploaded entries, so
+# they can be clicked from the backup spreadsheet, where a relative path means nothing.
+BACKEND_BASE_URL = os.getenv('BACKEND_BASE_URL', 'http://127.0.0.1:8000').rstrip('/')
 
 # Django REST Framework
 REST_FRAMEWORK = {
@@ -140,6 +144,16 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 15,
     'EXCEPTION_HANDLER': 'rest_framework.views.exception_handler',
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.ScopedRateThrottle',
+    ],
+    # Only views that set throttle_scope are limited, and only on the methods they choose to
+    # throttle. Admin signup is guessable by brute force otherwise: the signup code is short enough
+    # to try repeatedly if nothing slows that down. Loose enough that mistyping the code a few
+    # times does not lock the real admin out for an hour.
+    'DEFAULT_THROTTLE_RATES': {
+        'admin_signup': os.getenv('ADMIN_SIGNUP_RATE', '20/hour'),
+    },
 }
 
 # Hackathon Business Constants
@@ -169,6 +183,46 @@ GOOGLE_DRIVE_CREDENTIALS = os.getenv('GOOGLE_DRIVE_CREDENTIALS', '').strip()
 GOOGLE_DRIVE_CREDENTIALS_JSON = os.getenv('GOOGLE_DRIVE_CREDENTIALS_JSON', '').strip()
 GOOGLE_DRIVE_AUTH_MODE = os.getenv('GOOGLE_DRIVE_AUTH_MODE', 'auto').strip().lower()
 
+# Where the confirmation email sends a participant to hand in their work. Leave this BLANK: the
+# email then links to our own upload page (/upload/<checkout reference>), which asks for nothing but
+# the file - no Google account, no sign-in, and no sight of anyone else's entry. A Drive folder link
+# cannot do that, which is why it was replaced; see docs/participant_upload_link.md.
+# Set it only to override that page with something else, such as a Google Form.
+HACKATHON_SUBMISSION_UPLOAD_URL = os.getenv('HACKATHON_SUBMISSION_UPLOAD_URL', '').strip()
+
+# Whether the registration form still demands a file. Off by default now that the work is uploaded
+# after payment; set it to 1 to go back to attaching the file at registration time.
+REQUIRE_SUBMISSION_FILE = os.getenv('REQUIRE_SUBMISSION_FILE', '0').strip().lower() in ('1', 'true', 'yes')
+
+# The upload link in the confirmation email is unauthenticated - a participant arriving from their
+# inbox has no account to sign in to - so the number of files one registration can accumulate is
+# capped instead.
+MAX_SUBMISSIONS_PER_REGISTRATION = int(os.getenv('MAX_SUBMISSIONS_PER_REGISTRATION', '10'))
+
+# Google Sheet backup. Every registration is mirrored into a spreadsheet so that the admin still has
+# the full record - participant, payment and upload - if the database is ever lost. It is written
+# with the same service account used for Drive, which holds Editor access on the sheet, so there is
+# no second credential and nothing extra to deploy. Blank sheet ID switches the mirroring off.
+GOOGLE_SHEETS_ID = os.getenv('GOOGLE_SHEETS_ID', '').strip()
+# The test suite creates registrations, and the post_save signals would mirror every one of them
+# into the real spreadsheet. Blanking the id here keeps the backup off during tests without
+# anyone having to remember a flag.
+if 'test' in sys.argv:
+    GOOGLE_SHEETS_ID = ''
+# Optional: fall back to the Drive credentials when these are blank, which is the normal setup.
+GOOGLE_SHEETS_CREDENTIALS = os.getenv('GOOGLE_SHEETS_CREDENTIALS', '').strip()
+GOOGLE_SHEETS_CREDENTIALS_JSON = os.getenv('GOOGLE_SHEETS_CREDENTIALS_JSON', '').strip()
+SHEET_BACKUP_SHEET_URL = os.getenv(
+    'SHEET_BACKUP_SHEET_URL',
+    f'https://docs.google.com/spreadsheets/d/{GOOGLE_SHEETS_ID}/edit' if GOOGLE_SHEETS_ID else '',
+).strip()
+
+# Admin signup. The /admin/signup page creates a FULL-ACCESS administrator, who can read every
+# participant's name, email, phone and payment identifiers. The page is necessarily open to
+# unauthenticated visitors - the first administrator has nobody to sign in as - so this code is what
+# stops a stranger who finds the URL from granting themselves that access. Blank = signup refused.
+ADMIN_SIGNUP_CODE = os.getenv('ADMIN_SIGNUP_CODE', '').strip()
+
 # Email / SMTP Configuration
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
@@ -187,8 +241,13 @@ MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_UPLOAD_SIZE_BYTES + (2 * 1024 * 1024)
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 
+# What a participant may hand in. .docx is accepted alongside .doc because every current
+# version of Word saves as .docx, and a entrant told to submit "a doc" will produce one.
 ALLOWED_UPLOAD_EXTENSIONS = {
     '.zip',
+    '.pdf',
+    '.doc',
+    '.docx',
 }
 
 # Logging
