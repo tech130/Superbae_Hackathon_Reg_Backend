@@ -234,6 +234,10 @@ EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
 EMAIL_USE_TLS = get_bool_env('EMAIL_USE_TLS', True)
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+# smtplib blocks forever without this, so a host that silently drops SMTP traffic hangs the
+# worker until gunicorn kills it: the admin resend returned HTTP 500 and last_email_error was
+# never written, hiding the cause. A bounded timeout turns that into a recorded failure.
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '15'))
 # Render blocks outbound SMTP ports on free web services, so smtp.EmailBackend times out
 # there however correct the Gmail credentials are. Set
 #   EMAIL_BACKEND=registration_app.email_backends.BrevoAPIBackend
