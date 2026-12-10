@@ -32,7 +32,7 @@ class SuperBaeHackathonTests(APITestCase):
             RAZORPAY_KEY_ID='rzp_test_superbae_key',
             RAZORPAY_KEY_SECRET='rzp_test_superbae_secret',
             RAZORPAY_WEBHOOK_SECRET='rzp_test_webhook_secret',
-            RAZORPAY_PAYMENT_LINK='https://rzp.io/rzp/R2TCWsxu',
+            RAZORPAY_PAYMENT_LINK='https://rzp.io/rzp/SzGP41B',
         )
         self.media_override.enable()
 
@@ -155,7 +155,7 @@ class SuperBaeHackathonTests(APITestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertEqual(resp.data['registration']['registration_status'], 'PENDING_PAYMENT')
-        self.assertEqual(resp.data['payment']['payment_url'], 'https://rzp.io/rzp/R2TCWsxu')
+        self.assertEqual(resp.data['payment']['payment_url'], 'https://rzp.io/rzp/SzGP41B')
         self.assertEqual(resp.data['payment']['payment_amount'], 99)
         self.assertEqual(resp.data['payment']['tracking_mode'], 'STATIC_PAYMENT_LINK')
 
