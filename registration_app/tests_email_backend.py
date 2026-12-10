@@ -73,3 +73,35 @@ class BrevoAPIBackendTests(SimpleTestCase):
         with patch('registration_app.email_backends.requests.post') as post:
             self.assertEqual(BrevoAPIBackend().send_messages([]), 0)
         post.assert_not_called()
+
+
+class DeploymentCheckTests(SimpleTestCase):
+    """The checks must warn in production and stay quiet in development."""
+
+    def _run(self):
+        from registration_app.checks import check_production_configuration
+        return {w.id for w in check_production_configuration(None)}
+
+    @override_settings(DEBUG=True)
+    def test_development_is_not_warned_about(self):
+        self.assertEqual(self._run(), set())
+
+    @override_settings(
+        DEBUG=False,
+        DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}},
+        SECRET_KEY='dev-superbae-creative-hackathon-secret-key-replace-in-production',
+        BACKEND_BASE_URL='http://127.0.0.1:8000',
+        FRONTEND_BASE_URL='https://hackathon.superbae.co',
+    )
+    def test_production_sqlite_placeholder_key_and_local_url_all_warn(self):
+        self.assertEqual(self._run(), {'deployment.W001', 'deployment.W002', 'deployment.W003'})
+
+    @override_settings(
+        DEBUG=False,
+        DATABASES={'default': {'ENGINE': 'django.db.backends.postgresql', 'NAME': 'superbae'}},
+        SECRET_KEY='a-real-random-production-key',
+        BACKEND_BASE_URL='https://api.example.com',
+        FRONTEND_BASE_URL='https://example.com',
+    )
+    def test_a_correct_production_setup_is_silent(self):
+        self.assertEqual(self._run(), set())
