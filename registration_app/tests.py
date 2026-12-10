@@ -627,17 +627,80 @@ class SuperBaeHackathonTests(APITestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn(retry_resp.data['registration']['registration_id'], mail.outbox[0].body)
 
-    def test_admin_access_and_csv_excel_export_include_payment_reference(self):
-        chk_ref = self._create_registration(email='rahul@example.com').data['registration']['checkout_reference']
+    @patch('registration_app.services.registration_workflow.GoogleDriveService')
+    def test_admin_access_and_csv_excel_export_include_payment_reference(self, mock_drive_cls):
+        def fake_upload(registration, submission):
+            registration.google_drive_folder_id = 'drv_admin_1'
+            registration.google_drive_folder_url = 'https://drive.google.com/drive/folders/drv_admin_1'
+            registration.save()
+            submission.google_drive_file_id = 'drv_admin_f1'
+            submission.upload_status = UploadedSubmission.UPLOAD_UPLOADED
+            submission.save()
+            return submission
+
+        mock_drive_cls.return_value.upload_submission_file.side_effect = fake_upload
+
+        # Create one abandoned unpaid attempt and one successfully paid + confirmed registration
+        unpaid_chk = self._create_registration(
+            full_name='Abandoned User',
+            email='unpaid@example.com',
+            link_id='plink_unpaid_admin',
+            order_id='order_unpaid_admin',
+        ).data['registration']['checkout_reference']
+        chk_ref = self._create_registration(
+            full_name='Rahul Verma',
+            email='rahul@example.com',
+            link_id='plink_paid_admin',
+            order_id='order_paid_admin',
+        ).data['registration']['checkout_reference']
+
+        payload = {
+            'event': 'payment_link.paid',
+            'payload': {
+                'payment_link': {
+                    'entity': {
+                        'id': 'plink_paid_admin',
+                        'amount': 9900,
+                        'amount_paid': 9900,
+                        'currency': 'INR',
+                        'status': 'paid',
+                        'reference_id': chk_ref,
+                    }
+                },
+                'payment': {
+                    'entity': {
+                        'id': 'pay_paid_admin',
+                        'order_id': 'order_paid_admin',
+                        'amount': 9900,
+                        'currency': 'INR',
+                        'status': 'captured',
+                    }
+                },
+            },
+        }
+        raw = json.dumps(payload).encode('utf-8')
+        self.client.post(
+            '/api/payments/webhook/',
+            data=raw,
+            content_type='application/json',
+            HTTP_X_RAZORPAY_SIGNATURE=self._webhook_signature(raw),
+            HTTP_X_RAZORPAY_EVENT_ID='evt_paid_admin',
+        )
 
         self.assertEqual(self.client.get('/api/admin/registrations/').status_code, status.HTTP_401_UNAUTHORIZED)
         self.client.force_authenticate(user=self.normal_user)
         self.assertEqual(self.client.get('/api/admin/dashboard/').status_code, status.HTTP_403_FORBIDDEN)
 
         self.client.force_authenticate(user=self.staff_user)
+        stats_resp = self.client.get('/api/admin/dashboard/')
+        self.assertEqual(stats_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(stats_resp.data['total_registrations'], 1)
+        self.assertEqual(stats_resp.data['confirmed_registrations'], 1)
+
         list_resp = self.client.get('/api/admin/registrations/')
         self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
-        self.assertIsNone(list_resp.data['results'][0]['registration_id'])
+        self.assertEqual(list_resp.data['count'], 1)
+        self.assertTrue(list_resp.data['results'][0]['registration_id'].startswith('SBH2026'))
         self.assertEqual(list_resp.data['results'][0]['payment_reference_id'], chk_ref)
 
         csv_resp = self.client.get('/api/admin/export/?file_type=csv')
@@ -645,6 +708,13 @@ class SuperBaeHackathonTests(APITestCase):
         csv_text = csv_resp.content.decode('utf-8')
         self.assertIn('Payment Reference ID', csv_text)
         self.assertIn(chk_ref, csv_text)
+        self.assertNotIn(unpaid_chk, csv_text)
+
+        # Explicit filter still allows inspecting pending payment attempts if needed
+        pending_resp = self.client.get('/api/admin/registrations/?registration_status=PENDING_PAYMENT')
+        self.assertEqual(pending_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(pending_resp.data['count'], 1)
+        self.assertEqual(pending_resp.data['results'][0]['checkout_reference'], unpaid_chk)
 
         xlsx_resp = self.client.get('/api/admin/export/?file_type=xlsx')
         self.assertEqual(xlsx_resp.status_code, status.HTTP_200_OK)
@@ -786,6 +856,7 @@ class SuperBaeHackathonTests(APITestCase):
         unpaid_resp = self.client.get(f'/api/registrations/{chk_ref}/status/')
         self.assertEqual(unpaid_resp.status_code, status.HTTP_200_OK)
         self.assertIsNone(unpaid_resp.data['registration_id'])
+        self.assertIsNone(unpaid_resp.data['whatsapp_group_url'])
         self.assertEqual(unpaid_resp.data['registration_status'], 'PENDING_PAYMENT')
         self.assertEqual(len(mail.outbox), 0)
 
@@ -811,12 +882,59 @@ class SuperBaeHackathonTests(APITestCase):
         self.assertEqual(paid_resp.data['registration_status'], 'CONFIRMED')
         self.assertIsNotNone(paid_resp.data['registration_id'])
         self.assertTrue(paid_resp.data['registration_id'].startswith('SBH2026'))
+        self.assertIn('chat.whatsapp.com/GG06UOdGktZEJAY1vS9qHe', paid_resp.data['whatsapp_group_url'])
         self.assertEqual(paid_resp.data['latest_payment']['payment_status'], 'CAPTURED')
         self.assertEqual(paid_resp.data['latest_payment']['razorpay_payment_id'], 'pay_api_sync_99')
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn(paid_resp.data['registration_id'], mail.outbox[0].body)
+        self.assertIn('chat.whatsapp.com/GG06UOdGktZEJAY1vS9qHe', mail.outbox[0].body)
+        self.assertIn('chat.whatsapp.com/GG06UOdGktZEJAY1vS9qHe', mail.outbox[0].alternatives[0][0])
 
         # Also confirm participant can look up status using the newly assigned SBH2026XXXX ID
         by_id_resp = self.client.get(f"/api/registrations/{paid_resp.data['registration_id']}/status/")
         self.assertEqual(by_id_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(by_id_resp.data['registration_id'], paid_resp.data['registration_id'])
+
+    @patch('registration_app.services.registration_workflow.RegistrationWorkflowService.trigger_async_drive_and_finalize')
+    @patch('registration_app.services.razorpay_service.razorpay.Client')
+    def test_status_endpoint_async_mode_verifies_payment_immediately_and_queues_drive(
+        self, mock_client_cls, mock_trigger_async
+    ):
+        mock_client = self._mock_razorpay_client(link_id='plink_async_1', order_id='order_async_1')
+        mock_client_cls.return_value = mock_client
+
+        create_resp = self._create_registration(
+            email='async.user@example.com',
+            link_id='plink_async_1',
+            order_id='order_async_1',
+        )
+        chk_ref = create_resp.data['registration']['checkout_reference']
+
+        mock_client.payment_link.fetch.return_value = {
+            'id': 'plink_async_1',
+            'status': 'paid',
+            'amount_paid': 9900,
+            'currency': 'INR',
+            'reference_id': chk_ref,
+            'order_id': 'order_async_1',
+            'payments': [
+                {
+                    'payment_id': 'pay_async_99',
+                    'amount': 9900,
+                    'currency': 'INR',
+                    'status': 'captured',
+                }
+            ],
+        }
+
+        with self.captureOnCommitCallbacks(execute=True):
+            async_resp = self.client.get(f'/api/registrations/{chk_ref}/status/?async=1')
+
+        self.assertEqual(async_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            async_resp.data['registration_status'],
+            ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING,
+        )
+        self.assertIsNone(async_resp.data['registration_id'])
+        self.assertEqual(async_resp.data['latest_payment']['payment_status'], 'CAPTURED')
+        self.assertTrue(mock_trigger_async.called)

@@ -1,9 +1,10 @@
 import logging
+import threading
 from decimal import Decimal
 from typing import Optional
 
 from django.conf import settings
-from django.db import transaction
+from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from registration_app.models import (
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 class DuplicatePaymentError(Exception):
     """Raised when a Razorpay payment ID is already bound to a different registration."""
+
+
+_IN_FLIGHT_FINALIZE_LOCK = threading.Lock()
+_IN_FLIGHT_FINALIZE_IDS: set[int] = set()
 
 
 class RegistrationWorkflowService:
@@ -99,6 +104,7 @@ class RegistrationWorkflowService:
         payment_method_type: str = PaymentTransaction.METHOD_PAYMENT_LINK,
         webhook_event_id: str = '',
         webhook_payload: Optional[dict] = None,
+        defer_drive_upload: bool = False,
     ) -> dict:
         """
         Idempotently records a verified captured payment and executes Drive upload + email confirmation.
@@ -190,6 +196,21 @@ class RegistrationWorkflowService:
                     'drive_uploaded': True,
                     'email_sent': True,
                     'already_processed': True,
+                    'error': '',
+                }
+
+            if defer_drive_upload:
+                if locked_reg.registration_status != ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING:
+                    locked_reg.registration_status = ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING
+                    locked_reg.save(update_fields=['registration_status', 'updated_at'])
+                reg_pk = locked_reg.pk
+                transaction.on_commit(lambda: cls.trigger_async_drive_and_finalize(reg_pk))
+                return {
+                    'confirmed': False,
+                    'drive_uploaded': False,
+                    'email_sent': False,
+                    'already_processed': False,
+                    'processing_async': True,
                     'error': '',
                 }
 
@@ -301,3 +322,39 @@ class RegistrationWorkflowService:
                 'error': 'Cannot upload submissions or confirm registration without a verified captured payment.',
             }
         return cls._upload_all_submissions_and_finalize(registration)
+
+    @classmethod
+    def trigger_async_drive_and_finalize(cls, registration_pk: int) -> bool:
+        """
+        Spawns at most one background daemon thread per registration to finish
+        Google Drive upload, assign SBH2026XXXX, and send confirmation email.
+        """
+        with _IN_FLIGHT_FINALIZE_LOCK:
+            if registration_pk in _IN_FLIGHT_FINALIZE_IDS:
+                return False
+            _IN_FLIGHT_FINALIZE_IDS.add(registration_pk)
+
+        def _worker():
+            try:
+                close_old_connections()
+                reg = ParticipantRegistration.objects.filter(pk=registration_pk).first()
+                if reg and reg.registration_status != ParticipantRegistration.STATUS_CONFIRMED:
+                    cls.retry_drive_and_finalize(reg)
+            except Exception as exc:
+                logger.exception(
+                    'Async Drive/email finalization failed for registration pk=%s: %s',
+                    registration_pk,
+                    exc,
+                )
+            finally:
+                with _IN_FLIGHT_FINALIZE_LOCK:
+                    _IN_FLIGHT_FINALIZE_IDS.discard(registration_pk)
+                close_old_connections()
+
+        thread = threading.Thread(
+            target=_worker,
+            name=f'superbae-finalize-{registration_pk}',
+            daemon=True,
+        )
+        thread.start()
+        return True

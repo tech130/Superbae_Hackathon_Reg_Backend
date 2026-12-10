@@ -142,6 +142,7 @@ class PaymentTransactionPublicSerializer(serializers.ModelSerializer):
 class PublicRegistrationStatusSerializer(serializers.ModelSerializer):
     submissions = UploadedSubmissionPublicSerializer(many=True, read_only=True)
     latest_payment = serializers.SerializerMethodField()
+    whatsapp_group_url = serializers.SerializerMethodField()
 
     class Meta:
         model = ParticipantRegistration
@@ -159,6 +160,7 @@ class PublicRegistrationStatusSerializer(serializers.ModelSerializer):
             'registration_date',
             'submissions',
             'latest_payment',
+            'whatsapp_group_url',
         ]
 
     def get_latest_payment(self, obj):
@@ -166,6 +168,11 @@ class PublicRegistrationStatusSerializer(serializers.ModelSerializer):
         if not txn:
             return None
         return PaymentTransactionPublicSerializer(txn).data
+
+    def get_whatsapp_group_url(self, obj):
+        if obj.registration_status != ParticipantRegistration.STATUS_CONFIRMED:
+            return None
+        return getattr(settings, 'WHATSAPP_GROUP_INVITE_URL', '') or None
 
 
 class PaymentVerifySerializer(serializers.Serializer):

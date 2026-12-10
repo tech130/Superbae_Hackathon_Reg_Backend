@@ -50,6 +50,7 @@ class EmailService:
             'razorpay_payment_id': latest_payment.razorpay_payment_id if latest_payment else 'Verified',
             'drive_folder_url': registration.google_drive_folder_url,
             'cash_prize_inr': settings.HACKATHON_CASH_PRIZE_INR,
+            'whatsapp_group_url': getattr(settings, 'WHATSAPP_GROUP_INVITE_URL', ''),
         }
 
         html_body = render_to_string('emails/registration_confirmation.html', context)

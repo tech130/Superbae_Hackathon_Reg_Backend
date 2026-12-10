@@ -147,6 +147,10 @@ HACKATHON_EVENT_NAME = 'SuperBae Creative Hackathon'
 HACKATHON_FEE_INR = int(os.getenv('HACKATHON_FEE_INR', '99'))
 HACKATHON_FEE_PAISE = HACKATHON_FEE_INR * 100
 HACKATHON_CASH_PRIZE_INR = 5000
+WHATSAPP_GROUP_INVITE_URL = os.getenv(
+    'WHATSAPP_GROUP_INVITE_URL',
+    'https://chat.whatsapp.com/GG06UOdGktZEJAY1vS9qHe?s=sh&p=a&iam=2',
+).strip()
 
 # Razorpay Configuration
 RAZORPAY_KEY_ID = os.getenv('RAZORPAY_KEY_ID', '').strip()

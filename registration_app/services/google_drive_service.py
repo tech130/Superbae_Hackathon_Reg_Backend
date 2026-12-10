@@ -337,10 +337,14 @@ class GoogleDriveService:
                     return submission
 
             mime_type = submission.file_type or mimetypes.guess_type(submission.original_file_name)[0] or 'application/octet-stream'
+            file_size = submission.file_size or os.path.getsize(submission.staged_file.path)
+            # Single-request upload when <= 5 MB avoids extra resumable-session round trip
+            use_resumable = file_size > (5 * 1024 * 1024)
             media = MediaFileUpload(
                 submission.staged_file.path,
                 mimetype=mime_type,
-                resumable=True,
+                resumable=use_resumable,
+                chunksize=10 * 1024 * 1024 if use_resumable else -1,
             )
             uploaded = (
                 service.files()

@@ -322,6 +322,8 @@ class RegistrationStatusView(APIView):
         if not registration:
             return Response({'detail': 'Registration ID not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+        async_mode = str(request.query_params.get('async', '')).strip().lower() in ('1', 'true', 'yes')
+
         if registration.registration_status in (
             ParticipantRegistration.STATUS_PENDING_PAYMENT,
             ParticipantRegistration.STATUS_PAYMENT_FAILED,
@@ -337,6 +339,7 @@ class RegistrationStatusView(APIView):
                         razorpay_payment_link_id=verified_data['razorpay_payment_link_id'],
                         payment_reference_id=verified_data['payment_reference_id'],
                         payment_method_type=PaymentTransaction.METHOD_PAYMENT_LINK,
+                        defer_drive_upload=async_mode,
                     )
                     registration = ParticipantRegistration.objects.prefetch_related(
                         'submissions', 'payments'
@@ -347,6 +350,15 @@ class RegistrationStatusView(APIView):
                         registration.registration_id or registration.checkout_reference,
                         exc,
                     )
+        elif (
+            async_mode
+            and registration.registration_status == ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING
+        ):
+            has_failed_upload = registration.submissions.filter(
+                upload_status=UploadedSubmission.UPLOAD_FAILED
+            ).exists()
+            if not has_failed_upload:
+                RegistrationWorkflowService.trigger_async_drive_and_finalize(registration.pk)
 
         return Response(PublicRegistrationStatusSerializer(registration).data)
 
@@ -645,6 +657,19 @@ def _apply_admin_registration_filters(queryset, params):
     if reg_status:
         queryset = queryset.filter(registration_status=reg_status)
 
+    include_unpaid = str(params.get('include_unpaid', '')).strip().lower() in ('1', 'true', 'yes')
+    if (
+        not include_unpaid
+        and not reg_status
+        and payment_status not in (PaymentTransaction.STATUS_PENDING, PaymentTransaction.STATUS_FAILED)
+    ):
+        queryset = queryset.filter(
+            registration_status__in=[
+                ParticipantRegistration.STATUS_CONFIRMED,
+                ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING,
+            ]
+        )
+
     return queryset
 
 
@@ -715,7 +740,13 @@ class AdminDashboardStatsView(APIView):
     permission_classes = [IsStaffAdmin]
 
     def get(self, request):
-        total_registrations = ParticipantRegistration.objects.count()
+        paid_registrations_qs = ParticipantRegistration.objects.filter(
+            registration_status__in=[
+                ParticipantRegistration.STATUS_CONFIRMED,
+                ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING,
+            ]
+        )
+        total_registrations = paid_registrations_qs.count()
         confirmed_registrations = ParticipantRegistration.objects.filter(
             registration_status=ParticipantRegistration.STATUS_CONFIRMED
         ).count()
@@ -735,7 +766,7 @@ class AdminDashboardStatsView(APIView):
         total_collections = collections_agg['total'] or Decimal('0.00')
 
         category_counts = (
-            ParticipantRegistration.objects.values('category')
+            paid_registrations_qs.values('category')
             .annotate(count=Count('id'))
             .order_by('-count')
         )

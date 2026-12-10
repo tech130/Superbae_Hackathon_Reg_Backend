@@ -85,9 +85,37 @@
                 </p>
               </div>
 
-              <p style="margin:0;font-size:14px;line-height:1.6;color:#4b5563;">
+              <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#4b5563;">
                 Please keep your Registration ID (<strong>{{ registration_id }}</strong>) safe for future reference.
               </p>
+
+              {% if whatsapp_group_url %}
+              <!-- Official WhatsApp Community Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;overflow:hidden;">
+                <tr>
+                  <td style="padding:20px 24px;text-align:center;">
+                    <p style="margin:0 0 6px;font-size:15px;font-weight:700;color:#065f46;">
+                      Join the Official Creative Hackathon WhatsApp Group
+                    </p>
+                    <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#047857;">
+                      Connect with the organisers and fellow participants for event updates, timelines, and winner announcements.
+                    </p>
+                    <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto 12px;">
+                      <tr>
+                        <td align="center" bgcolor="#16a34a" style="border-radius:999px;">
+                          <a href="{{ whatsapp_group_url }}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 26px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px;">
+                            Join WhatsApp Group &rarr;
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+                    <p style="margin:0;font-size:11.5px;color:#065f46;word-break:break-all;">
+                      If the button doesn&apos;t work, open: <a href="{{ whatsapp_group_url }}" target="_blank" rel="noopener noreferrer" style="color:#047857;text-decoration:underline;">{{ whatsapp_group_url }}</a>
+                    </p>
+                  </td>
+                </tr>
+              </table>
+              {% endif %}
             </td>
           </tr>
 
