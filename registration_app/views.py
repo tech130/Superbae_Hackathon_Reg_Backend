@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import logging
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -25,6 +26,7 @@ from rest_framework.views import APIView
 from registration_app.models import (
     ParticipantRegistration,
     PaymentTransaction,
+    SiteActivityLog,
     UploadedSubmission,
     WebhookEventLog,
 )
@@ -38,6 +40,8 @@ from registration_app.serializers import (
     PaymentVerifySerializer,
     PublicRegistrationStatusSerializer,
     RegistrationCreateSerializer,
+    SiteActivityLogSerializer,
+    SiteActivityTrackSerializer,
     validate_uploaded_creative_file,
 )
 from registration_app.services import sheet_restore
@@ -1077,3 +1081,181 @@ class AdminExportView(APIView):
         for r in formatted_rows:
             writer.writerow(r)
         return response
+
+
+def _extract_client_ip(request) -> str | None:
+    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if forwarded:
+        candidate = forwarded.split(',')[0].strip()
+        if candidate:
+            return candidate
+    remote = (request.META.get('REMOTE_ADDR') or '').strip()
+    return remote or None
+
+
+def _summarize_visit_queryset(queryset) -> dict:
+    total_visits = queryset.count()
+    unique_identified = queryset.exclude(visitor_id='').values('visitor_id').distinct().count()
+    anonymous_visits = queryset.filter(visitor_id='').count()
+    unique_visitors = unique_identified + anonymous_visits
+    returning_visitors = max(total_visits - unique_visitors, 0)
+    return {
+        'total_visits': total_visits,
+        'unique_visitors': unique_visitors,
+        'returning_visitors': returning_visitors,
+    }
+
+
+class SiteActivityTrackView(APIView):
+    """Records public website visits and per-event Register button clicks."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = SiteActivityTrackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        # Never count admin portal traffic as public website visitors.
+        if data['path'].startswith('/admin'):
+            return Response({'recorded': False, 'ignored': 'admin_path'}, status=status.HTTP_200_OK)
+
+        is_returning = False
+        if data['activity_type'] == SiteActivityLog.ACTIVITY_SITE_VISIT and data['visitor_id']:
+            is_returning = SiteActivityLog.objects.filter(
+                activity_type=SiteActivityLog.ACTIVITY_SITE_VISIT,
+                visitor_id=data['visitor_id'],
+            ).exists()
+
+        user_agent = (request.META.get('HTTP_USER_AGENT') or '')[:500]
+        SiteActivityLog.objects.create(
+            activity_type=data['activity_type'],
+            category=data['category'],
+            visitor_id=data['visitor_id'],
+            session_id=data['session_id'],
+            is_returning_visitor=is_returning,
+            path=data['path'],
+            referrer=data['referrer'],
+            user_agent=user_agent,
+            ip_address=_extract_client_ip(request),
+        )
+        return Response({'recorded': True}, status=status.HTTP_201_CREATED)
+
+
+class AdminAnalyticsView(APIView):
+    """Centralized website visitor, event click, and activity log metrics for admins."""
+
+    permission_classes = [IsStaffAdmin]
+
+    def get(self, request):
+        now = timezone.now()
+        today_start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        week_start = now - timedelta(days=7)
+        month_start = now - timedelta(days=30)
+
+        visits_qs = SiteActivityLog.objects.filter(activity_type=SiteActivityLog.ACTIVITY_SITE_VISIT)
+        overall_visits = _summarize_visit_queryset(visits_qs)
+        daily_visits = _summarize_visit_queryset(visits_qs.filter(created_at__gte=today_start))
+        weekly_visits = _summarize_visit_queryset(visits_qs.filter(created_at__gte=week_start))
+        monthly_visits = _summarize_visit_queryset(visits_qs.filter(created_at__gte=month_start))
+
+        click_counts = {
+            row['category']: row['count']
+            for row in (
+                SiteActivityLog.objects.filter(activity_type=SiteActivityLog.ACTIVITY_EVENT_REGISTER_CLICK)
+                .values('category')
+                .annotate(count=Count('id'))
+            )
+        }
+        completed_counts = {
+            row['category']: row['count']
+            for row in (
+                ParticipantRegistration.objects.filter(
+                    registration_status__in=[
+                        ParticipantRegistration.STATUS_CONFIRMED,
+                        ParticipantRegistration.STATUS_PAYMENT_VERIFIED_UPLOAD_PENDING,
+                    ]
+                )
+                .values('category')
+                .annotate(count=Count('id'))
+            )
+        }
+
+        categories = [choice[0] for choice in ParticipantRegistration.CATEGORY_CHOICES]
+        event_breakdown = []
+        total_form_opened = 0
+        total_registrations_completed = 0
+        for cat in categories:
+            opened = int(click_counts.get(cat, 0))
+            completed = int(completed_counts.get(cat, 0))
+            rate = round((completed / opened) * 100, 1) if opened > 0 else 0.0
+            total_form_opened += opened
+            total_registrations_completed += completed
+            event_breakdown.append({
+                'category': cat,
+                'form_opened': opened,
+                'registration_completed': completed,
+                'completion_rate': rate,
+            })
+
+        overall_rate = (
+            round((total_registrations_completed / total_form_opened) * 100, 1)
+            if total_form_opened > 0
+            else 0.0
+        )
+
+        logs_qs = SiteActivityLog.objects.all().order_by('-created_at')
+        activity_type = (request.query_params.get('activity_type') or '').strip().upper()
+        if activity_type in (
+            SiteActivityLog.ACTIVITY_SITE_VISIT,
+            SiteActivityLog.ACTIVITY_EVENT_REGISTER_CLICK,
+        ):
+            logs_qs = logs_qs.filter(activity_type=activity_type)
+
+        category = (request.query_params.get('category') or '').strip()
+        if category:
+            logs_qs = logs_qs.filter(category=category)
+
+        search = (request.query_params.get('search') or '').strip()
+        if search:
+            logs_qs = logs_qs.filter(
+                Q(visitor_id__icontains=search)
+                | Q(session_id__icontains=search)
+                | Q(category__icontains=search)
+                | Q(path__icontains=search)
+            )
+
+        try:
+            page = max(int(request.query_params.get('page') or 1), 1)
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(max(int(request.query_params.get('page_size') or 20), 1), 100)
+        except (TypeError, ValueError):
+            page_size = 20
+
+        total_logs = logs_qs.count()
+        offset = (page - 1) * page_size
+        page_items = logs_qs[offset:offset + page_size]
+
+        return Response({
+            'visitors': {
+                **overall_visits,
+                'daily': daily_visits,
+                'weekly': weekly_visits,
+                'monthly': monthly_visits,
+            },
+            'events': {
+                'total_form_opened': total_form_opened,
+                'total_registrations_completed': total_registrations_completed,
+                'overall_completion_rate': overall_rate,
+                'breakdown': event_breakdown,
+            },
+            'logs': {
+                'count': total_logs,
+                'page': page,
+                'page_size': page_size,
+                'results': SiteActivityLogSerializer(page_items, many=True).data,
+            },
+        })
+

@@ -6,6 +6,7 @@ from .services import sheet_backup
 from .models import (
     ParticipantRegistration,
     PaymentTransaction,
+    SiteActivityLog,
     UploadedSubmission,
     WebhookEventLog,
 )
@@ -135,3 +136,19 @@ class WebhookEventLogAdmin(admin.ModelAdmin):
     list_display = ('event_id', 'event_type', 'razorpay_payment_id', 'processed', 'received_at')
     list_filter = ('event_type', 'processed')
     search_fields = ('event_id', 'razorpay_payment_id')
+
+
+@admin.register(SiteActivityLog)
+class SiteActivityLogAdmin(admin.ModelAdmin):
+    list_display = (
+        'activity_type',
+        'category',
+        'visitor_id',
+        'is_returning_visitor',
+        'path',
+        'created_at',
+    )
+    list_filter = ('activity_type', 'category', 'is_returning_visitor')
+    search_fields = ('visitor_id', 'session_id', 'category', 'path')
+    readonly_fields = ('created_at',)
+

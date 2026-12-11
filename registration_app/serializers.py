@@ -13,6 +13,7 @@ from rest_framework import serializers
 from registration_app.models import (
     ParticipantRegistration,
     PaymentTransaction,
+    SiteActivityLog,
     UploadedSubmission,
 )
 
@@ -380,3 +381,50 @@ class AdminSignupSerializer(serializers.Serializer):
             is_staff=True,
             is_superuser=True,
         )
+
+
+class SiteActivityTrackSerializer(serializers.Serializer):
+    activity_type = serializers.ChoiceField(choices=SiteActivityLog.ACTIVITY_TYPE_CHOICES)
+    category = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    visitor_id = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
+    session_id = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
+    path = serializers.CharField(max_length=255, required=False, allow_blank=True, default='/')
+    referrer = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+
+    def validate(self, attrs):
+        activity_type = attrs['activity_type']
+        category = (attrs.get('category') or '').strip()
+        valid_categories = {c[0] for c in ParticipantRegistration.CATEGORY_CHOICES}
+
+        if activity_type == SiteActivityLog.ACTIVITY_EVENT_REGISTER_CLICK:
+            if not category or category not in valid_categories:
+                raise serializers.ValidationError(
+                    {'category': 'A valid hackathon event category is required.'}
+                )
+        else:
+            category = ''
+
+        attrs['category'] = category
+        attrs['visitor_id'] = (attrs.get('visitor_id') or '').strip()[:64]
+        attrs['session_id'] = (attrs.get('session_id') or '').strip()[:64]
+        attrs['path'] = ((attrs.get('path') or '/').strip() or '/')[:255]
+        attrs['referrer'] = (attrs.get('referrer') or '').strip()[:500]
+        return attrs
+
+
+class SiteActivityLogSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SiteActivityLog
+        fields = [
+            'id',
+            'activity_type',
+            'category',
+            'visitor_id',
+            'session_id',
+            'is_returning_visitor',
+            'path',
+            'referrer',
+            'user_agent',
+            'created_at',
+        ]
+

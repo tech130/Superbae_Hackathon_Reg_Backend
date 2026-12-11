@@ -341,3 +341,40 @@ class UploadedSubmission(models.Model):
     def __str__(self) -> str:
         ref = self.registration.registration_id or self.registration.checkout_reference
         return f'{ref} - {self.original_file_name} ({self.upload_status})'
+
+
+class SiteActivityLog(models.Model):
+    ACTIVITY_SITE_VISIT = 'SITE_VISIT'
+    ACTIVITY_EVENT_REGISTER_CLICK = 'EVENT_REGISTER_CLICK'
+
+    ACTIVITY_TYPE_CHOICES = [
+        (ACTIVITY_SITE_VISIT, 'Website Visit'),
+        (ACTIVITY_EVENT_REGISTER_CLICK, 'Event Register Click'),
+    ]
+
+    activity_type = models.CharField(
+        max_length=40,
+        choices=ACTIVITY_TYPE_CHOICES,
+        db_index=True,
+    )
+    category = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    visitor_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    session_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    is_returning_visitor = models.BooleanField(default=False)
+    path = models.CharField(max_length=255, blank=True, default='/')
+    referrer = models.CharField(max_length=500, blank=True, default='')
+    user_agent = models.CharField(max_length=500, blank=True, default='')
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['activity_type', 'created_at']),
+            models.Index(fields=['activity_type', 'category', 'created_at']),
+        ]
+
+    def __str__(self) -> str:
+        target = f' ({self.category})' if self.category else ''
+        return f'{self.activity_type}{target} | {self.visitor_id or "anonymous"}'
+

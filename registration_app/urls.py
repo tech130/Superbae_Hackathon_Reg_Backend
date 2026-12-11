@@ -1,5 +1,6 @@
 from django.urls import path
 from registration_app.views import (
+    AdminAnalyticsView,
     AdminDashboardStatsView,
     AdminExportView,
     AdminLoginView,
@@ -18,12 +19,14 @@ from registration_app.views import (
     RegistrationInitiatePaymentView,
     RegistrationStatusView,
     RegistrationSubmissionUploadView,
+    SiteActivityTrackView,
     SubmissionDownloadView,
 )
 
 urlpatterns = [
     # Public Configuration & Registration APIs
     path('config/', PublicConfigView.as_view(), name='public-config'),
+    path('analytics/track/', SiteActivityTrackView.as_view(), name='analytics-track'),
     path('registrations/', RegistrationCreateView.as_view(), name='registration-create'),
     path(
         'registrations/<str:registration_id>/upload/',
@@ -55,6 +58,7 @@ urlpatterns = [
     path('admin/logout/', AdminLogoutView.as_view(), name='admin-logout'),
     path('admin/me/', AdminMeView.as_view(), name='admin-me'),
     path('admin/dashboard/', AdminDashboardStatsView.as_view(), name='admin-dashboard-stats'),
+    path('admin/analytics/', AdminAnalyticsView.as_view(), name='admin-analytics'),
     path('admin/registrations/', AdminRegistrationListView.as_view(), name='admin-registration-list'),
     path(
         'admin/registrations/<str:registration_id>/',
