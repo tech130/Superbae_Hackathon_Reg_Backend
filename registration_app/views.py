@@ -40,6 +40,7 @@ from registration_app.serializers import (
     RegistrationCreateSerializer,
     validate_uploaded_creative_file,
 )
+from registration_app.services import sheet_restore
 from registration_app.services.email_service import EmailService
 from registration_app.services.google_drive_service import (
     GoogleDriveIntegrationError,
@@ -63,11 +64,18 @@ def _find_registration_by_lookup(lookup_value: str):
     cleaned = (lookup_value or '').strip().upper()
     if not cleaned:
         return None
-    return (
+    found = (
         ParticipantRegistration.objects.prefetch_related('submissions', 'payments')
         .filter(Q(registration_id=cleaned) | Q(checkout_reference=cleaned))
         .first()
     )
+    if found:
+        return found
+
+    # The database is rebuilt with the container on some hosts, which kills every upload link
+    # already emailed. The backup sheet survives that, so a miss is worth a second look there
+    # before a paid participant is told their registration does not exist.
+    return sheet_restore.restore(cleaned)
 
 
 def _build_payment_session_payload(registration: ParticipantRegistration) -> dict:

@@ -831,10 +831,11 @@ class SuperBaeHackathonTests(APITestCase):
         self.assertEqual(
             uploaded_names,
             [
-                # Folder naming is Name_Email_Category: participants share first names, so the
-                # email is what tells two of them apart when browsing Drive.
-                ('Priya Sharma_priya.multi@example.com_UI UX Design', 'wireframe.zip'),
-                ('Priya Sharma_priya.multi@example.com_UI UX Design', 'case_study.zip'),
+                # Folder naming is Name_Category_Phone: participants share first names, so the
+                # number is what tells two of them apart when browsing Drive. Both files land
+                # in the same folder, which is what repeat uploads from one link must do.
+                ('Priya Sharma_UI UX Design_+919876543210', 'wireframe.zip'),
+                ('Priya Sharma_UI UX Design_+919876543210', 'case_study.zip'),
             ],
         )
 

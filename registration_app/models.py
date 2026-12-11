@@ -156,13 +156,13 @@ class ParticipantRegistration(models.Model):
 
     @property
     def drive_folder_name(self) -> str:
-        """Naming convention: ParticipantName_Email_Category
+        """Naming convention: ParticipantName_Category_Phone
 
-        Example: Priya_priya@example.com_UI UX Design
+        Example: Priya Sharma_UI UX Design_+919876543210
 
-        The email is in the name because participants share first names and the folder list is
-        the only thing a judge sees when browsing Drive; the email is what tells two Priyas
-        apart, and it is also how a folder is matched back to a registration by hand.
+        The phone number is in the name because participants share first names and the folder
+        list is the only thing a judge sees when browsing Drive; the number is what tells two
+        Priyas apart, and it is how a folder is matched back to a person by hand.
         """
         def clean(value: str) -> str:
             value = value or ''
@@ -174,7 +174,7 @@ class ParticipantRegistration(models.Model):
                 value = value.replace(ch, '')
             return ' '.join(value.split())
 
-        parts = [clean(self.full_name), clean(self.email), clean(self.category)]
+        parts = [clean(self.full_name), clean(self.category), clean(self.phone)]
         return '_'.join(part for part in parts if part)
 
     @property

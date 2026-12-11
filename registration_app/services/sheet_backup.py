@@ -326,6 +326,48 @@ def send(registration) -> bool:
     return False
 
 
+def find_row(key: str) -> dict:
+    """Return one registration's values from the sheet, keyed by Checkout Reference.
+
+    The sheet outlives the database on a host that rebuilds its disk, so this is how a
+    participant whose row is gone from the database can still be recognised by their link.
+    Returns {} when the sheet is off, unreachable, or has no such row - never raises.
+    """
+    key = (key or '').strip()
+    if not key or not configured():
+        return {}
+
+    try:
+        service = _service()
+        sheet_id = _sheet_id()
+        grid = service.spreadsheets().values().get(
+            spreadsheetId=sheet_id, range='A1:ZZ',
+        ).execute().get('values', [])
+    except Exception:
+        logger.exception('Could not read the backup sheet looking for %s', key)
+        return {}
+
+    if len(grid) < 2:
+        return {}
+
+    headers = grid[0]
+    if KEY_HEADER not in headers:
+        return {}
+    key_index = headers.index(KEY_HEADER)
+    by_header = {header: field for header, field in ALL_COLUMNS}
+
+    for row in grid[1:]:
+        if key_index >= len(row) or str(row[key_index]).strip() != key:
+            continue
+        found = {}
+        for index, header in enumerate(headers):
+            field = by_header.get(header)
+            if field:
+                found[field] = str(row[index]).strip() if index < len(row) else ''
+        return found
+    return {}
+
+
 def send_async(registration) -> None:
     """Write on a background thread so a slow sheet never delays a response."""
     if not configured():

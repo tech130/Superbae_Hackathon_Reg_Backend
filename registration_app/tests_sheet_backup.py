@@ -122,3 +122,118 @@ class ConfirmationSurvivesSheetFailureTests(TestCase):
         self.assertFalse(sheet_backup.send(registration))
         registration.refresh_from_db()
         self.assertIn('google is down', registration.last_sheet_error)
+
+
+@override_settings(**SHEET_ON)
+class RestoreFromSheetTests(TestCase):
+    """A paid participant's upload link must survive the database being rebuilt."""
+
+    SHEET_ROW = {
+        'full_name': 'Tech Team',
+        'email': 'tech@example.com',
+        'phone': '+917677667676',
+        'category': 'UI/UX Design',
+        'role': 'Freelancer',
+        'portfolio_url': 'https://example.com/work',
+        'payment_status': 'Paid',
+        'amount': '1.00',
+        'razorpay_payment_id': 'pay_restored_1',
+        'razorpay_order_id': 'order_restored_1',
+        'registration_status': 'CONFIRMED',
+        'key': 'SBH20260001',
+        'checkout_reference': 'CHK-FBECDF251D',
+        'drive_folder_url': '',
+    }
+
+    def setUp(self):
+        sheet_backup._UNCONFIGURED_WARNED = False
+        patcher = patch('registration_app.services.sheet_backup.send_async')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @patch('registration_app.services.sheet_backup.find_row')
+    def test_a_paid_row_is_rebuilt_with_its_payment(self, find_row):
+        from registration_app.services import sheet_restore
+
+        find_row.return_value = dict(self.SHEET_ROW)
+        restored = sheet_restore.restore('CHK-FBECDF251D')
+
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored.full_name, 'Tech Team')
+        self.assertEqual(restored.phone, '+917677667676')
+        self.assertEqual(restored.registration_id, 'SBH20260001')
+        # Without a captured payment the upload would not reach Drive.
+        self.assertTrue(restored.has_captured_payment())
+
+    @patch('registration_app.services.sheet_backup.find_row')
+    def test_an_unpaid_row_is_rebuilt_without_a_payment(self, find_row):
+        from registration_app.services import sheet_restore
+
+        row = dict(self.SHEET_ROW, payment_status='Pending')
+        find_row.return_value = row
+        restored = sheet_restore.restore('CHK-FBECDF251D')
+
+        self.assertIsNotNone(restored)
+        self.assertFalse(restored.has_captured_payment())
+
+    @patch('registration_app.services.sheet_backup.find_row')
+    def test_a_reference_the_sheet_does_not_know_restores_nothing(self, find_row):
+        from registration_app.services import sheet_restore
+
+        find_row.return_value = {}
+        self.assertIsNone(sheet_restore.restore('CHK-NEVEREXISTED'))
+        self.assertEqual(ParticipantRegistration.objects.count(), 0)
+
+    @patch('registration_app.services.sheet_backup.find_row')
+    def test_restoring_twice_does_not_duplicate(self, find_row):
+        from registration_app.services import sheet_restore
+
+        find_row.return_value = dict(self.SHEET_ROW)
+        first = sheet_restore.restore('CHK-FBECDF251D')
+        second = sheet_restore.restore('CHK-FBECDF251D')
+
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(ParticipantRegistration.objects.count(), 1)
+        self.assertEqual(first.payments.count(), 1)
+
+    @patch('registration_app.services.sheet_backup.find_row')
+    def test_the_official_id_is_dropped_when_somebody_else_holds_it(self, find_row):
+        """The counter restarts from 1 after a rebuild, so the ID can already be taken."""
+        from registration_app.services import sheet_restore
+
+        make_registration(email='other@example.com', registration_id='SBH20260001')
+        find_row.return_value = dict(self.SHEET_ROW)
+
+        restored = sheet_restore.restore('CHK-FBECDF251D')
+
+        self.assertIsNotNone(restored)
+        self.assertIsNone(restored.registration_id)
+        self.assertEqual(restored.checkout_reference, 'CHK-FBECDF251D')
+
+
+@override_settings(**SHEET_ON)
+class UploadLinkRecoveryTests(TestCase):
+    """The endpoint behind the emailed link must find a restored registration."""
+
+    def setUp(self):
+        sheet_backup._UNCONFIGURED_WARNED = False
+        patcher = patch('registration_app.services.sheet_backup.send_async')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @patch('registration_app.services.sheet_backup.find_row')
+    def test_status_endpoint_recovers_a_wiped_registration(self, find_row):
+        find_row.return_value = dict(RestoreFromSheetTests.SHEET_ROW)
+
+        response = self.client.get('/api/registrations/CHK-FBECDF251D/status/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['full_name'], 'Tech Team')
+
+    @patch('registration_app.services.sheet_backup.find_row')
+    def test_a_reference_in_no_sheet_still_returns_not_found(self, find_row):
+        find_row.return_value = {}
+
+        response = self.client.get('/api/registrations/CHK-NOTHING/status/')
+
+        self.assertEqual(response.status_code, 404)
