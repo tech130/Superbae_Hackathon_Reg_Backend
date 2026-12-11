@@ -176,7 +176,7 @@ RAZORPAY_KEY_ID = os.getenv('RAZORPAY_KEY_ID', '').strip()
 RAZORPAY_KEY_SECRET = os.getenv('RAZORPAY_KEY_SECRET', '').strip()
 RAZORPAY_PAYMENT_LINK = os.getenv(
     'RAZORPAY_PAYMENT_LINK',
-    'https://rzp.io/rzp/R2TCWsxu',
+    'https://rzp.io/rzp/SzGP41B',
 ).strip()
 RAZORPAY_WEBHOOK_SECRET = os.getenv('RAZORPAY_WEBHOOK_SECRET', '').strip()
 # When true, always hand out RAZORPAY_PAYMENT_LINK instead of creating a per-registration
