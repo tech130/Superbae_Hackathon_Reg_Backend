@@ -17,10 +17,20 @@ import json
 import logging
 import os
 import threading
+import time
 
 from django.conf import settings
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
+
+# A write that is dropped is not recoverable once the host rebuilds its disk, and the Google API
+# fails transiently often enough that a single attempt is the biggest avoidable cause of loss.
+SEND_ATTEMPTS = 3
+RETRY_DELAYS_SECONDS = (1, 3)
+
+# Only warn once per process that mirroring is off, instead of silently skipping every save.
+_UNCONFIGURED_WARNED = False
 
 SCOPES = ['https://www.googleapis.com/auth/spreadsheets']
 
@@ -206,13 +216,89 @@ def _column_letter(index: int) -> str:
     return letters
 
 
+def _write_row(row: dict, key: str) -> None:
+    """Upsert one row. Raises on failure so the caller can decide whether to retry."""
+    # Two registrations finishing at the same moment would otherwise read the same row count
+    # and write over each other.
+    with _LOCK:
+        service = _service()
+        sheet_id = _sheet_id()
+        headers = _ensure_headers(service, sheet_id)
+
+        by_field = dict(ALL_COLUMNS)
+        values = [row.get(by_field.get(header, ''), '') for header in headers]
+
+        key_index = headers.index(KEY_HEADER)
+        key_column = _column_letter(key_index)
+        existing = service.spreadsheets().values().get(
+            spreadsheetId=sheet_id,
+            range=f'{key_column}2:{key_column}',
+        ).execute().get('values', [])
+
+        row_number = 0
+        for offset, cell in enumerate(existing):
+            if cell and str(cell[0]).strip() == key:
+                row_number = offset + 2
+                break
+
+        last_column = _column_letter(len(headers) - 1)
+        if row_number:
+            service.spreadsheets().values().update(
+                spreadsheetId=sheet_id,
+                range=f'A{row_number}:{last_column}{row_number}',
+                valueInputOption='RAW',
+                body={'values': [values]},
+            ).execute()
+            logger.info('Sheet backup updated %s (row %s)', key, row_number)
+        else:
+            service.spreadsheets().values().append(
+                spreadsheetId=sheet_id,
+                range=f'A1:{last_column}1',
+                valueInputOption='RAW',
+                insertDataOption='INSERT_ROWS',
+                body={'values': [values]},
+            ).execute()
+            logger.info('Sheet backup appended %s', key)
+
+
+def _record_outcome(registration, error: str) -> None:
+    """Store whether this registration reached the sheet, so a miss can be seen and replayed.
+
+    Guarded in its own try: the backup must never raise into a checkout or a webhook, and that
+    includes the bookkeeping about the backup.
+    """
+    try:
+        registration.last_sheet_error = error
+        fields = ['last_sheet_error', 'updated_at']
+        if not error:
+            registration.sheet_synced_at = timezone.now()
+            fields.append('sheet_synced_at')
+        registration.save(update_fields=fields)
+    except Exception:
+        logger.exception('Could not record the sheet backup outcome for %s',
+                         getattr(registration, 'checkout_reference', '?'))
+
+
 def send(registration) -> bool:
     """Write one registration to the sheet. Returns True when the row was written.
+
+    Retries a few times before giving up: the sheet outlives the database on a host that
+    rebuilds its disk, so a row dropped here cannot be recovered later.
 
     Never raises: the caller is a checkout or a webhook, and neither may fail because a spreadsheet
     is unreachable.
     """
+    global _UNCONFIGURED_WARNED
+
     if not configured():
+        if not _UNCONFIGURED_WARNED:
+            _UNCONFIGURED_WARNED = True
+            logger.warning(
+                'Sheet backup is OFF: GOOGLE_SHEETS_ID or the Google credentials are missing, so '
+                'no registration will be mirrored. Set GOOGLE_SHEETS_ID and either '
+                'GOOGLE_DRIVE_CREDENTIALS_JSON (the file contents) or GOOGLE_DRIVE_CREDENTIALS '
+                '(a path that exists on this host).'
+            )
         return False
 
     row = build_row(registration)
@@ -221,52 +307,23 @@ def send(registration) -> bool:
     if not key:
         return False
 
-    try:
-        # Two registrations finishing at the same moment would otherwise read the same row count
-        # and write over each other.
-        with _LOCK:
-            service = _service()
-            sheet_id = _sheet_id()
-            headers = _ensure_headers(service, sheet_id)
-
-            by_field = dict(ALL_COLUMNS)
-            values = [row.get(by_field.get(header, ''), '') for header in headers]
-
-            key_index = headers.index(KEY_HEADER)
-            key_column = _column_letter(key_index)
-            existing = service.spreadsheets().values().get(
-                spreadsheetId=sheet_id,
-                range=f'{key_column}2:{key_column}',
-            ).execute().get('values', [])
-
-            row_number = 0
-            for offset, cell in enumerate(existing):
-                if cell and str(cell[0]).strip() == key:
-                    row_number = offset + 2
-                    break
-
-            last_column = _column_letter(len(headers) - 1)
-            if row_number:
-                service.spreadsheets().values().update(
-                    spreadsheetId=sheet_id,
-                    range=f'A{row_number}:{last_column}{row_number}',
-                    valueInputOption='RAW',
-                    body={'values': [values]},
-                ).execute()
-                logger.info('Sheet backup updated %s (row %s)', key, row_number)
+    last_error = ''
+    for attempt in range(1, SEND_ATTEMPTS + 1):
+        try:
+            _write_row(row, key)
+            _record_outcome(registration, '')
+            return True
+        except Exception as exc:
+            last_error = f'{type(exc).__name__}: {exc}'
+            if attempt < SEND_ATTEMPTS:
+                logger.warning('Sheet backup attempt %s/%s failed for %s: %s',
+                               attempt, SEND_ATTEMPTS, key, last_error)
+                time.sleep(RETRY_DELAYS_SECONDS[min(attempt - 1, len(RETRY_DELAYS_SECONDS) - 1)])
             else:
-                service.spreadsheets().values().append(
-                    spreadsheetId=sheet_id,
-                    range=f'A1:{last_column}1',
-                    valueInputOption='RAW',
-                    insertDataOption='INSERT_ROWS',
-                    body={'values': [values]},
-                ).execute()
-                logger.info('Sheet backup appended %s', key)
-        return True
-    except Exception:
-        logger.exception('Sheet backup failed for %s', key)
-        return False
+                logger.exception('Sheet backup failed for %s after %s attempts', key, SEND_ATTEMPTS)
+
+    _record_outcome(registration, last_error)
+    return False
 
 
 def send_async(registration) -> None:

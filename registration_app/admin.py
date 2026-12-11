@@ -22,6 +22,7 @@ class ParticipantRegistrationAdmin(admin.ModelAdmin):
         'email',
         'registration_status',
         'confirmation_email_sent',
+        'sheet_status',
         'drive_folder',
         'registration_date',
     )
@@ -32,6 +33,15 @@ class ParticipantRegistrationAdmin(admin.ModelAdmin):
         'drive_links', 'backup_sheet',
     )
     actions = ('resend_to_backup_sheet',)
+
+    def sheet_status(self, obj):
+        """Whether this registration reached the backup sheet, which outlives the database."""
+        if obj.last_sheet_error:
+            return format_html('<span style="color:#b00">Failed</span>')
+        if obj.sheet_synced_at:
+            return 'Synced'
+        return '-'
+    sheet_status.short_description = 'Sheet'
 
     def drive_folder(self, obj):
         """Clickable Drive folder, so the work can be opened straight from the list."""

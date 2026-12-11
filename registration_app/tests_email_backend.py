@@ -92,6 +92,11 @@ class DeploymentCheckTests(SimpleTestCase):
         SECRET_KEY='dev-superbae-creative-hackathon-secret-key-replace-in-production',
         BACKEND_BASE_URL='http://127.0.0.1:8000',
         FRONTEND_BASE_URL='https://hackathon.superbae.co',
+        GOOGLE_SHEETS_ID='',
+        GOOGLE_SHEETS_CREDENTIALS='',
+        GOOGLE_SHEETS_CREDENTIALS_JSON='',
+        GOOGLE_DRIVE_CREDENTIALS='',
+        GOOGLE_DRIVE_CREDENTIALS_JSON='',
     )
     def test_production_sqlite_placeholder_key_and_local_url_all_warn(self):
         self.assertEqual(self._run(), {'deployment.W001', 'deployment.W002', 'deployment.W003'})
@@ -102,6 +107,42 @@ class DeploymentCheckTests(SimpleTestCase):
         SECRET_KEY='a-real-random-production-key',
         BACKEND_BASE_URL='https://api.example.com',
         FRONTEND_BASE_URL='https://example.com',
+        GOOGLE_SHEETS_ID='',
+        GOOGLE_SHEETS_CREDENTIALS='',
+        GOOGLE_SHEETS_CREDENTIALS_JSON='',
+        GOOGLE_DRIVE_CREDENTIALS='',
+        GOOGLE_DRIVE_CREDENTIALS_JSON='',
     )
     def test_a_correct_production_setup_is_silent(self):
         self.assertEqual(self._run(), set())
+
+    @override_settings(
+        DEBUG=False,
+        DATABASES={'default': {'ENGINE': 'django.db.backends.postgresql', 'NAME': 'superbae'}},
+        SECRET_KEY='a-real-random-production-key',
+        BACKEND_BASE_URL='https://api.example.com',
+        FRONTEND_BASE_URL='https://example.com',
+        GOOGLE_SHEETS_ID='a-sheet-id',
+        GOOGLE_SHEETS_CREDENTIALS='',
+        GOOGLE_SHEETS_CREDENTIALS_JSON='',
+        GOOGLE_DRIVE_CREDENTIALS='',
+        GOOGLE_DRIVE_CREDENTIALS_JSON='',
+    )
+    def test_a_sheet_id_without_credentials_warns(self):
+        """The exact state production was in: the sheet looks set up but nothing is mirrored."""
+        self.assertEqual(self._run(), {'deployment.W004'})
+
+    @override_settings(
+        DEBUG=False,
+        DATABASES={'default': {'ENGINE': 'django.db.backends.postgresql', 'NAME': 'superbae'}},
+        SECRET_KEY='a-real-random-production-key',
+        BACKEND_BASE_URL='https://api.example.com',
+        FRONTEND_BASE_URL='https://example.com',
+        GOOGLE_SHEETS_ID='',
+        GOOGLE_SHEETS_CREDENTIALS='',
+        GOOGLE_SHEETS_CREDENTIALS_JSON='',
+        GOOGLE_DRIVE_CREDENTIALS='',
+        GOOGLE_DRIVE_CREDENTIALS_JSON='{"type": "service_account"}',
+    )
+    def test_credentials_without_a_sheet_id_warns(self):
+        self.assertEqual(self._run(), {'deployment.W005'})

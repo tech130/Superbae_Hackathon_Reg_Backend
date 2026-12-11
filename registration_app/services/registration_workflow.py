@@ -17,6 +17,7 @@ from registration_app.services.google_drive_service import (
     GoogleDriveIntegrationError,
     GoogleDriveService,
 )
+from registration_app.services import sheet_backup
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,20 @@ class DuplicatePaymentError(Exception):
 
 _IN_FLIGHT_FINALIZE_LOCK = threading.Lock()
 _IN_FLIGHT_FINALIZE_IDS: set[int] = set()
+
+
+def _mirror_to_sheet_now(registration) -> None:
+    """Write the confirmed registration to the backup sheet without deferring it.
+
+    Every other save mirrors on a daemon thread, which is fine for an edit that can be redone.
+    This one cannot: the host sleeps when idle and rebuilds its disk on deploy, so a thread
+    killed mid-write loses the row with no database left to replay it from. This is also the
+    row the participant's email is generated from, so it is worth waiting the extra moment.
+    """
+    try:
+        sheet_backup.send(registration)
+    except Exception:  # pragma: no cover - send() already swallows, this is belt and braces
+        logger.exception('Sheet backup raised while confirming %s', registration.pk)
 
 
 class RegistrationWorkflowService:
@@ -60,6 +75,7 @@ class RegistrationWorkflowService:
             registration.assign_official_registration_id()
             registration.registration_status = ParticipantRegistration.STATUS_CONFIRMED
             registration.save(update_fields=['registration_status', 'updated_at'])
+            _mirror_to_sheet_now(registration)
             email_sent = EmailService.send_registration_confirmation(registration)
             return {
                 'confirmed': True,
@@ -98,6 +114,7 @@ class RegistrationWorkflowService:
         registration.assign_official_registration_id()
         registration.registration_status = ParticipantRegistration.STATUS_CONFIRMED
         registration.save(update_fields=['registration_status', 'updated_at'])
+        _mirror_to_sheet_now(registration)
 
         email_sent = EmailService.send_registration_confirmation(registration)
         return {

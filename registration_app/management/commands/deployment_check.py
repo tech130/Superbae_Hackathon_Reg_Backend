@@ -25,6 +25,11 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
+            '--test-sheet',
+            action='store_true',
+            help='Authenticate against the backup sheet and read its header row.',
+        )
+        parser.add_argument(
             '--send-test-email',
             dest='test_email',
             default='',
@@ -40,6 +45,9 @@ class Command(BaseCommand):
         self._payments()
         self._urls()
         self.stdout.write('')
+
+        if options['test_sheet']:
+            self._test_sheet()
 
         if options['test_email']:
             self._send_test_email(options['test_email'])
@@ -138,6 +146,15 @@ class Command(BaseCommand):
         else:
             self._line(WARN, 'GOOGLE_SHEETS_ID is unset', 'Registrations are not backed up to a sheet.')
 
+        from registration_app.services import sheet_backup
+        if sheet_backup.configured():
+            self._line(OK, 'Sheet backup is ON', 'Run again with --test-sheet to prove it reaches Google.')
+        else:
+            self._line(
+                FAIL, 'Sheet backup is OFF',
+                'Registrations are silently not mirrored. Needs GOOGLE_SHEETS_ID and credentials.',
+            )
+
     def _payments(self):
         self._heading('Payments')
         key = getattr(settings, 'RAZORPAY_KEY_ID', '')
@@ -191,6 +208,24 @@ class Command(BaseCommand):
                 FAIL, 'SECRET_KEY is the development placeholder',
                 'It is in the public repository, so submission download links can be forged.',
             )
+
+    def _test_sheet(self):
+        self._heading('Reaching the backup sheet')
+        from registration_app.services import sheet_backup
+
+        if not sheet_backup.configured():
+            self._line(FAIL, 'Not configured, so there is nothing to reach.')
+            return
+        try:
+            service = sheet_backup._service()
+            headers = service.spreadsheets().values().get(
+                spreadsheetId=sheet_backup._sheet_id(), range='A1:ZZ1',
+            ).execute().get('values', [[]])
+            names = headers[0] if headers else []
+            self._line(OK, f'Read {len(names)} column(s) from the sheet',
+                       ', '.join(names[:6]) + ('...' if len(names) > 6 else ''))
+        except Exception as exc:
+            self._line(FAIL, f'{type(exc).__name__}: {str(exc)[:300]}')
 
     def _send_test_email(self, address: str):
         self._heading(f'Sending a test message to {address}')

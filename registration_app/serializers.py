@@ -275,6 +275,8 @@ class AdminRegistrationSerializer(serializers.ModelSerializer):
             'confirmation_email_sent',
             'confirmation_email_sent_at',
             'last_email_error',
+            'sheet_synced_at',
+            'last_sheet_error',
             'registration_date',
             'updated_at',
             'submissions',

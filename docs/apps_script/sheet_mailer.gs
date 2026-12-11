@@ -37,7 +37,6 @@ var CONFIG = {
   COL_CATEGORY: 'Hackathon Category',
   COL_PAYMENT_STATUS: 'Payment Status (Rs.99)',
   COL_REFERENCE: 'Checkout Reference',
-  COL_UNIQUE_ID: 'Unique ID',
 
   PAID_VALUE: 'Paid'               // what the backend writes once payment is captured
 };
@@ -78,8 +77,7 @@ function sendPendingConfirmations() {
       email: headers.indexOf(CONFIG.COL_EMAIL),
       category: headers.indexOf(CONFIG.COL_CATEGORY),
       payment: headers.indexOf(CONFIG.COL_PAYMENT_STATUS),
-      reference: headers.indexOf(CONFIG.COL_REFERENCE),
-      uniqueId: headers.indexOf(CONFIG.COL_UNIQUE_ID)
+      reference: headers.indexOf(CONFIG.COL_REFERENCE)
     };
 
     if (col.email < 0 || col.payment < 0 || col.reference < 0) {
@@ -108,7 +106,10 @@ function sendPendingConfirmations() {
         continue;
       }
 
-      var displayId = String(col.uniqueId >= 0 ? row[col.uniqueId] : '').trim() || reference;
+      // The checkout reference, not the Unique ID column. On a host that rebuilds its disk the
+      // SBH2026000N counter restarts from 1, so that column repeats across different people;
+      // the reference is random and is already the value in their upload link.
+      var displayId = reference;
       var name = String(row[col.name] || '').trim() || 'there';
       var category = String(col.category >= 0 ? row[col.category] : '').trim();
 

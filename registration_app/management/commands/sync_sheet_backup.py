@@ -17,6 +17,8 @@ class Command(BaseCommand):
         parser.add_argument('--only', help='A single registration ID or checkout reference.')
         parser.add_argument('--confirmed-only', action='store_true',
                             help='Skip registrations that never completed payment.')
+        parser.add_argument('--failed-only', action='store_true',
+                            help='Only registrations whose last sheet write failed.')
         parser.add_argument('--dry-run', action='store_true',
                             help='Print the rows that would be sent, without sending them.')
 
@@ -33,6 +35,10 @@ class Command(BaseCommand):
             rows = rows.filter(registration_id=value) | rows.filter(checkout_reference=value)
         if options['confirmed_only']:
             rows = rows.filter(registration_status=ParticipantRegistration.STATUS_CONFIRMED)
+        if options['failed_only']:
+            # Replaying everything rewrites rows that are already correct and burns API quota;
+            # this picks out only the ones known to have missed.
+            rows = rows.exclude(last_sheet_error='')
 
         total = rows.count()
         if not total:

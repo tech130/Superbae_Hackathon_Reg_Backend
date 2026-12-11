@@ -6,6 +6,8 @@ rather than flag a problem. The point is that the reason appears in the host's l
 a misconfiguration is otherwise invisible until registrations go missing.
 """
 
+import os
+
 from django.conf import settings
 from django.core.checks import Warning, register
 
@@ -39,6 +41,27 @@ def check_production_configuration(app_configs, **kwargs):
             id='deployment.W002',
         ))
 
+    # Half-configured is the state that hides: the sheet looks set up, and every registration
+    # is skipped without a word.
+    sheet_id = getattr(settings, 'GOOGLE_SHEETS_ID', '').strip()
+    has_credentials = _google_credentials_present()
+    if sheet_id and not has_credentials:
+        problems.append(Warning(
+            'GOOGLE_SHEETS_ID is set but no Google credentials resolve.',
+            hint=(
+                'Registrations are not reaching the backup sheet. Set '
+                'GOOGLE_DRIVE_CREDENTIALS_JSON to the contents of the service account file; '
+                'GOOGLE_DRIVE_CREDENTIALS is a path, and that file is not deployed.'
+            ),
+            id='deployment.W004',
+        ))
+    elif has_credentials and not sheet_id:
+        problems.append(Warning(
+            'Google credentials are configured but GOOGLE_SHEETS_ID is empty.',
+            hint='Nothing is backed up to a sheet. Set GOOGLE_SHEETS_ID to the spreadsheet id.',
+            id='deployment.W005',
+        ))
+
     for name in ('BACKEND_BASE_URL', 'FRONTEND_BASE_URL'):
         value = getattr(settings, name, '')
         if 'localhost' in value or '127.0.0.1' in value:
@@ -49,3 +72,15 @@ def check_production_configuration(app_configs, **kwargs):
             ))
 
     return problems
+
+
+def _google_credentials_present() -> bool:
+    """True when Drive/Sheets credentials resolve, by inline JSON or by an existing file."""
+    for name in ('GOOGLE_SHEETS_CREDENTIALS_JSON', 'GOOGLE_DRIVE_CREDENTIALS_JSON'):
+        if getattr(settings, name, '').strip():
+            return True
+    for name in ('GOOGLE_SHEETS_CREDENTIALS', 'GOOGLE_DRIVE_CREDENTIALS'):
+        path = getattr(settings, name, '').strip()
+        if path and os.path.exists(path):
+            return True
+    return False

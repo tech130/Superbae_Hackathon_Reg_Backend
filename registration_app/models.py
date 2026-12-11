@@ -89,6 +89,11 @@ class ParticipantRegistration(models.Model):
     confirmation_email_sent_at = models.DateTimeField(null=True, blank=True)
     last_email_error = models.TextField(blank=True, default='')
 
+    # The backup sheet outlives the database on a host that rebuilds its disk, so a row that
+    # never reached it is lost for good. These two say whether this registration made it.
+    sheet_synced_at = models.DateTimeField(null=True, blank=True)
+    last_sheet_error = models.TextField(blank=True, default='')
+
     registration_date = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
