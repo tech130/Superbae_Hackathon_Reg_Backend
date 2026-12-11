@@ -28,10 +28,10 @@ class RazorpayService:
     Supports:
       1. Dynamic Razorpay Payment Links API (`POST /v1/payment_links`) using SuperBae's
          `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (same merchant account as the team-provided
-         static link `https://rzp.io/rzp/SzGP41B`). Each registration receives a dedicated ₹99
+         static link `https://rzp.io/rzp/R2TCWsxu`). Each registration receives a dedicated ₹99
          payment link bound 1-to-1 via `reference_id=registration.registration_id`,
          `notes.registration_id`, and `callback_url=/status/<registration_id>`.
-      2. Configured team static payment link (`RAZORPAY_PAYMENT_LINK=https://rzp.io/rzp/SzGP41B`)
+      2. Configured team static payment link (`RAZORPAY_PAYMENT_LINK=https://rzp.io/rzp/R2TCWsxu`)
          retained as fallback when Razorpay API credentials are not yet configured.
          Note: Static Razorpay Payment Pages (`rzp.io/rzp/...`) do not natively accept a
          per-transaction `reference_id` via API, so deterministic per-registration webhook
