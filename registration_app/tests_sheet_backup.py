@@ -237,3 +237,43 @@ class UploadLinkRecoveryTests(TestCase):
         response = self.client.get('/api/registrations/CHK-NOTHING/status/')
 
         self.assertEqual(response.status_code, 404)
+
+
+class ConfirmationBriefTests(TestCase):
+    """The confirmation email carries the task brief for the category the participant chose."""
+
+    def _render(self, category: str) -> str:
+        from django.core import mail
+        from registration_app.services.email_service import EmailService
+
+        registration = make_registration(
+            category=category,
+            email=f'{category.replace("/", "-").replace(" ", "-").lower()}@example.com',
+            registration_status=ParticipantRegistration.STATUS_CONFIRMED,
+            registration_id=f'SBH2026{abs(hash(category)) % 9000 + 1000}',
+        )
+        mail.outbox = []
+        self.assertTrue(EmailService.send_registration_confirmation(registration))
+        return mail.outbox[0].alternatives[0][0]
+
+    def test_a_ui_ux_participant_is_told_the_task_rules_and_coordinator(self):
+        html = self._render('UI/UX Design')
+
+        self.assertIn('Design for Everyday Life', html)
+        self.assertIn('Digital Wardrobe', html)
+        self.assertIn('24/12/2026', html)
+        self.assertIn('Sathish Kumar', html)
+        self.assertIn('9791311511', html)
+        # Every rule has to survive into the email, not just the first.
+        self.assertIn('Low-fidelity wireframes are optional', html)
+        self.assertIn('creativity and originality', html)
+
+    def test_a_category_without_a_brief_still_gets_its_confirmation(self):
+        """Four briefs are unwritten; those participants must not get a broken email."""
+        html = self._render('Graphic Design')
+
+        self.assertNotIn('Your challenge', html)
+        self.assertNotIn('Coordinator', html)
+        # The rest of the confirmation is intact.
+        self.assertIn('Graphic Design', html)
+        self.assertIn('Registration ID', html)

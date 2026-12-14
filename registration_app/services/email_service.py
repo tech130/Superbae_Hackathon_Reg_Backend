@@ -7,6 +7,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.html import strip_tags
 
+from registration_app.briefs import brief_for
 from registration_app.models import ParticipantRegistration
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,9 @@ class EmailService:
             'cash_prize_inr': settings.HACKATHON_CASH_PRIZE_INR,
             'whatsapp_group_url': getattr(settings, 'WHATSAPP_GROUP_INVITE_URL', ''),
             'submission_upload_url': cls.submission_upload_url(registration),
+            # What the participant actually has to make. Empty for a category whose
+            # brief has not been written yet, and the template leaves the block out.
+            'brief': brief_for(registration.category),
         }
 
         html_body = render_to_string('emails/registration_confirmation.html', context)
