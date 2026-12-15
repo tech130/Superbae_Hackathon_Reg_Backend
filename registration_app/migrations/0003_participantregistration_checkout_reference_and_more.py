@@ -21,7 +21,6 @@ class Migration(migrations.Migration):
             model_name='participantregistration',
             name='checkout_reference',
             field=models.CharField(
-                db_index=True,
                 editable=False,
                 max_length=24,
                 null=True,
